@@ -155,6 +155,10 @@ func savePayloadToDB(ctx context.Context, cfg config, client *http.Client, rdb *
             headerData = v
         } else if v, ok := additionalData["request_headers"]; ok {
             headerData = v
+        } else if v, ok := additionalData["req_headers"]; ok {
+            // the key the ONIX network observability remap sends ($.ctx.headers_all):
+            // lower-cased header name -> list of values
+            headerData = v
         }
         
         if headerData != nil {
