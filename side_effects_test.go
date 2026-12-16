@@ -152,3 +152,63 @@ func TestSavePayloadToDBSendsAPIList(t *testing.T) {
 		}
 	}
 }
+
+// The ONIX network observability remap sends the request headers as req_headers
+// ($.ctx.headers_all: lower-cased header name -> list of values); the older keys are
+// still accepted.
+func TestSavePayloadToDBReqHeaders(t *testing.T) {
+	ctx := context.Background()
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+
+	key := createTransactionKey("t1", "https://subscriber.example.com")
+	if err := rdb.Set(ctx, key, `{"flowId":"flow-1","sessionId":"S1","subscriberType":"BAP"}`, 0).Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	var savedPayload map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/api/sessions/check/"):
+			_, _ = w.Write([]byte("true"))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/sessions/payload":
+			_ = json.NewDecoder(r.Body).Decode(&savedPayload)
+			w.WriteHeader(201)
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+
+	cfg := config{Env: "test", DBBaseURL: srv.URL, DBAPIKey: "k", DBTimeout: 2 * time.Second,
+		DBEnabledIn: map[string]bool{"test": true}, DBSessionPath: "/api/sessions", DBPayloadPath: "/api/sessions/payload"}
+	requestBody := map[string]any{"context": map[string]any{"transaction_id": "t1", "message_id": "m1", "action": "search"}}
+	d := derivedFields{PayloadID: "p1", TransactionID: "t1", MessageID: "m1",
+		SubscriberURL: "https://subscriber.example.com", Action: "search", StatusCode: 200}
+
+	// headers_all as it arrives after the gRPC JSON round trip.
+	headersAll := map[string]any{
+		"authorization":           []any{"Signature keyId=\"np|k1|ed25519\""},
+		"x-gateway-authorization": []any{"Signature keyId=\"gw|k1|ed25519\""},
+	}
+	want, _ := json.Marshal(headersAll)
+
+	for _, k := range []string{"req_headers", "reqHeader", "req_header", "request_headers"} {
+		savedPayload = nil
+		if err := savePayloadToDB(ctx, cfg, srv.Client(), rdb, d, requestBody, ackResponse("ACK"), map[string]any{k: headersAll}); err != nil {
+			t.Fatalf("%s: savePayloadToDB: %v", k, err)
+		}
+		got, _ := savedPayload["reqHeader"].(string)
+		if got != string(want) {
+			t.Errorf("%s: reqHeader = %s, want %s", k, got, want)
+		}
+	}
+
+	savedPayload = nil
+	if err := savePayloadToDB(ctx, cfg, srv.Client(), rdb, d, requestBody, ackResponse("ACK"), map[string]any{}); err != nil {
+		t.Fatal(err)
+	}
+	if savedPayload["reqHeader"] != "{}" {
+		t.Errorf("no headers: reqHeader = %v, want {}", savedPayload["reqHeader"])
+	}
+}
