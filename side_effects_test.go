@@ -192,15 +192,25 @@ func TestSavePayloadToDBReqHeaders(t *testing.T) {
 		"x-gateway-authorization": []any{"Signature keyId=\"gw|k1|ed25519\""},
 	}
 	want, _ := json.Marshal(headersAll)
+	// what headers_all also carries, which must not be stored from req_headers
+	withInternal := map[string]any{
+		"cookie":     []any{"session_id=S1; gcr_mode=true"},
+		"user-agent": []any{"Go-http-client/1.1"},
+	}
+	for k, v := range headersAll {
+		withInternal[k] = v
+	}
 
-	for _, k := range []string{"req_headers", "reqHeader", "req_header", "request_headers"} {
+	// From req_headers only the allowed headers are kept; the older keys are stored as sent.
+	full, _ := json.Marshal(withInternal)
+	for k, expected := range map[string]string{"req_headers": string(want), "reqHeader": string(full), "req_header": string(full), "request_headers": string(full)} {
 		savedPayload = nil
-		if err := savePayloadToDB(ctx, cfg, srv.Client(), rdb, d, requestBody, ackResponse("ACK"), map[string]any{k: headersAll}); err != nil {
+		if err := savePayloadToDB(ctx, cfg, srv.Client(), rdb, d, requestBody, ackResponse("ACK"), map[string]any{k: withInternal}); err != nil {
 			t.Fatalf("%s: savePayloadToDB: %v", k, err)
 		}
 		got, _ := savedPayload["reqHeader"].(string)
-		if got != string(want) {
-			t.Errorf("%s: reqHeader = %s, want %s", k, got, want)
+		if got != expected {
+			t.Errorf("%s: reqHeader = %s, want %s", k, got, expected)
 		}
 	}
 

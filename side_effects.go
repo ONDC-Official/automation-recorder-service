@@ -157,8 +157,10 @@ func savePayloadToDB(ctx context.Context, cfg config, client *http.Client, rdb *
             headerData = v
         } else if v, ok := additionalData["req_headers"]; ok {
             // the key the ONIX network observability remap sends ($.ctx.headers_all):
-            // lower-cased header name -> list of values
-            headerData = v
+            // lower-cased header name -> list of values. It carries every request
+            // header, the workbench's internal cookies included, so only the
+            // allowed ones are kept.
+            headerData = allowedRequestHeaders(v)
         }
         
         if headerData != nil {
@@ -352,3 +354,32 @@ func ensureHTTPClient(c *http.Client) *http.Client {
 // Helpers so lints don't complain about unused imports in some builds.
 var _ = errors.Is
 var _ = time.Second
+
+// storedRequestHeaders are the request headers kept from ONIX's req_headers
+// ($.ctx.headers_all): the signatures and how the body was encoded.
+var storedRequestHeaders = map[string]bool{
+	"authorization":           true,
+	"x-gateway-authorization": true,
+	"content-type":            true,
+	"content-encoding":        true,
+}
+
+// allowedRequestHeaders keeps only storedRequestHeaders from a header map; anything
+// that is not a map of headers keeps nothing.
+func allowedRequestHeaders(headers any) map[string]any {
+	kept := map[string]any{}
+	raw, err := json.Marshal(headers)
+	if err != nil {
+		return kept
+	}
+	var all map[string]any
+	if err := json.Unmarshal(raw, &all); err != nil {
+		return kept
+	}
+	for name, value := range all {
+		if storedRequestHeaders[strings.ToLower(name)] {
+			kept[name] = value
+		}
+	}
+	return kept
+}
