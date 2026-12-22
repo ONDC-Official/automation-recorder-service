@@ -614,12 +614,12 @@ func TestSavePayloadToDB_DurationMsOnlyWhenPresent(t *testing.T) {
 			t.Fatalf("%s: durationMs = %#v (present %v), want %#v", c.name, got, has, c.want)
 		}
 		// The rest of the payload is what it always was.
-		for _, k := range []string{"messageId", "transactionId", "payloadId", "action", "bppId", "bapId", "reqHeader", "jsonRequest", "jsonResponse", "httpStatus", "flowId", "sessionDetails"} {
+		for _, k := range []string{"messageId", "transactionId", "payloadId", "action", "bppId", "bapId", "reqHeader", "jsonRequest", "jsonResponse", "httpStatus", "flowId", "sessionDetails", "apiList"} {
 			if _, ok := saved[0][k]; !ok {
 				t.Fatalf("%s: payload lost %s", c.name, k)
 			}
 		}
-		if n := len(saved[0]); (c.want == nil && n != 12) || (c.want != nil && n != 13) {
+		if n := len(saved[0]); (c.want == nil && n != 13) || (c.want != nil && n != 14) {
 			t.Fatalf("%s: payload has %d fields: %v", c.name, n, saved[0])
 		}
 	}
