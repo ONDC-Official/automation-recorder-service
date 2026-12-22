@@ -33,13 +33,25 @@ jobs:
           [ -z "$SEMVER" ] && SEMVER="0.0.0"
           SHORT_SHA=$(git rev-parse --short=7 HEAD)
 
-          if [[ "${{ github.ref_name }}" == release-* ]]; then
-            ENV=staging
-            TARGET="k8/aws/helm/service-layer/values-staging.yaml"
-          else
-            ENV=dev
-            TARGET="k8/aws/helm/service-layer/values.yaml"
-          fi
+          # release-uat must come before release-*, which deploys to staging.
+          case "${{ github.ref_name }}" in
+            release-uat)
+              ENV=uat
+              TARGET="k8/aws/helm/service-layer/values-uat.yaml"
+              ;;
+            release-*)
+              ENV=staging
+              TARGET="k8/aws/helm/service-layer/values-staging.yaml"
+              ;;
+            main|draft-*)
+              ENV=dev
+              TARGET="k8/aws/helm/service-layer/values.yaml"
+              ;;
+            *)
+              echo "::error::Branch '${{ github.ref_name }}' is not mapped to an environment"
+              exit 1
+              ;;
+          esac
 
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             IMAGE_TAG="${ENV}-${SEMVER}-${SHORT_SHA}-r${{ github.run_number }}"
@@ -77,7 +89,7 @@ jobs:
           images: ghcr.io/ondc-official/automation-recorder-service
           tags: |
             type=raw,value=${{ needs.version.outputs.image_tag }}
-            type=raw,value=latest,enable=${{ startsWith(github.ref_name, 'release') }}
+            type=raw,value=latest,enable=${{ startsWith(github.ref_name, 'release') && github.ref_name != 'release-uat' }}
           labels: |
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.source=${{ github.event.repository.html_url }}
@@ -183,8 +195,16 @@ jobs:
             echo "Image tag already up to date, skipping commit."
           else
             git commit -m "ci: update automation-recorder-service image tag to ${{ needs.version.outputs.image_tag }} (${{ needs.version.outputs.environment }})"
+            pushed=false
             for i in 1 2 3; do
-              git pull --rebase origin main && git push && break
+              if git pull --rebase origin main && git push; then
+                pushed=true
+                break
+              fi
               sleep $((i * 5))
             done
+            if [ "$pushed" != true ]; then
+              echo "::error::Could not push the image tag update to automation-iac"
+              exit 1
+            fi
           fi
